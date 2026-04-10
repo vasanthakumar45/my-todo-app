@@ -12,10 +12,9 @@ services:
     depends_on:
       mongo:
         condition: service_healthy
-    restart: unless-stopped
-    volumes:
-      - .:/app
-      - /app/node_modules    # ← Don't override node_modules!
+    restart: on-failure
+    networks:
+      - todo-network
 
   # ─── MongoDB ──────────────────────────────────
   mongo:
@@ -27,10 +26,17 @@ services:
       - mongo_data:/data/db
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s        # ← Wait longer between checks
+      timeout: 10s         # ← Give more time to respond
+      retries: 10          # ← Try more times
+      start_period: 30s    # ← Wait 30s before first check
     restart: unless-stopped
+    networks:
+      - todo-network
+
+networks:
+  todo-network:
+    driver: bridge
 
 volumes:
-  mongo_data:              # ← Persists MongoDB data
+  mongo_data:
