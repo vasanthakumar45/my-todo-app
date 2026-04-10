@@ -1,0 +1,116 @@
+name: Node.js CD Pipeline
+
+on:
+  push:
+    branches: [main]     # Trigger on every push to main
+
+jobs:
+
+  # ─── Job 1: Run Tests First ───────────────────
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:6
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run all tests
+        run: npm test
+        env:
+          MONGO_URI: mongodb://localhost:27017/tododb_test
+
+  # ─── Job 2: Deploy to EC2 ─────────────────────
+  deploy:
+    name: Deploy to AWS EC2
+    runs-on: ubuntu-latest
+    needs: test            # ← ONLY deploy if tests pass!
+
+    steps:
+      # Step 1 - Checkout code
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2 - Setup SSH
+      - name: Setup SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.EC2_HOST }} >> ~/.ssh/known_hosts
+
+      # Step 3 - Deploy!
+      - name: Deploy to EC2
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=no \
+            ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} << 'ENDSSH'
+
+            echo "🚀 Starting deployment..."
+
+            # ── Verify project exists ──────────────
+            PROJECT_DIR="$HOME/my-todo-app"
+
+            if [ ! -d "$PROJECT_DIR/.git" ]; then
+              echo "📥 Cloning repository..."
+              git clone git@github.com:${{ secrets.GITHUB_REPOSITORY }} $PROJECT_DIR
+            fi
+
+            cd $PROJECT_DIR
+
+            # ── Pull latest code ───────────────────
+            echo "📥 Pulling latest code..."
+            git pull origin main
+
+            # ── Detect docker compose version ──────
+            echo "🐳 Restarting containers..."
+            if docker compose version > /dev/null 2>&1; then
+              COMPOSE="docker compose"
+            else
+              COMPOSE="docker-compose"
+            fi
+
+            # ── Restart containers ─────────────────
+            $COMPOSE down
+            $COMPOSE up --build -d
+
+            # ── Wait for startup ───────────────────
+            echo "⏳ Waiting for app to start..."
+            sleep 10
+
+            # ── Verify containers running ──────────
+            echo "✅ Container status:"
+            $COMPOSE ps
+
+            echo "🎉 Deployment complete!"
+          ENDSSH
+
+      # Step 4 - Verify app is live
+      - name: Verify Deployment
+        run: |
+          echo "🔍 Checking app health..."
+          sleep 15
+
+          curl -f http://${{ secrets.EC2_HOST }}:3000/health
+          echo ""
+          echo "✅ App is live and healthy!"
