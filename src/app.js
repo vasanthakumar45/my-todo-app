@@ -14,6 +14,7 @@ app.get('/health', (req, res) => {
   res.json({
     status: 'healthy',
     message: 'Todo API is running!',
+    version: '2.0.0',
     timestamp: new Date().toISOString()
   });
 });
