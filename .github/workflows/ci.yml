@@ -1,0 +1,84 @@
+name: Node.js CI Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+
+  # ─── Job 1: Run Tests ─────────────────────────
+  test:
+    name: Run Jest Tests
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:6
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      # Step 1 - Download code
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2 - Setup Node.js with caching
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      # Step 3 - Install dependencies
+      - name: Install dependencies
+        run: npm install
+
+      # Step 4 - Run all tests
+      - name: Run tests
+        run: npm test
+        env:
+          MONGO_URI: mongodb://localhost:27017/tododb_test
+
+  # ─── Job 2: Code Quality Check ────────────────
+  lint:
+    name: Code Quality Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Check for syntax errors
+        run: node --check src/app.js src/server.js src/models/todo.js src/routes/todos.js
+
+  # ─── Job 3: Docker Build Check ────────────────
+  docker-build:
+    name: Docker Build Check
+    runs-on: ubuntu-latest
+    needs: test          # Only runs if tests pass!
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t my-todo-app .
+
+      - name: Verify image exists
+        run: docker images | grep my-todo-app
